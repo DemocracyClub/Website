@@ -84,6 +84,7 @@ Conditions:
   UseBasicAuth: !Or
     - !Equals [ !Ref DCEnvironment, development ]
     - !Equals [ !Ref DCEnvironment, staging ]
+  IsProduction: !Equals [ !Ref DCEnvironment, production ]
 
 Resources:
 
@@ -310,9 +311,82 @@ Resources:
       Name: !Sub "${FQDN}."
       Type: A
 
+  # Redirect www.<FQDN> to <FQDN>, keeping the path and query string.
+  # Production only: the production certificate covers *.democracyclub.org.uk.
+  # The function answers every request at the edge, so the origin below is
+  # never contacted; CloudFront just requires one to exist.
+  WwwRedirectFunction:
+    Type: AWS::CloudFront::Function
+    Condition: IsProduction
+    Properties:
+      Name: !Sub "${AWS::StackName}-www-redirect"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: !Sub "301 redirect www.${FQDN} to ${FQDN}"
+        Runtime: cloudfront-js-2.0
+      FunctionCode: !Sub |
+        function handler(event) {
+          var request = event.request;
+          var parts = [];
+          for (var key in request.querystring) {
+            var param = request.querystring[key];
+            var values = param.multiValue ? param.multiValue : [param];
+            for (var i = 0; i < values.length; i++) {
+              parts.push(values[i].value === "" ? key : key + "=" + values[i].value);
+            }
+          }
+          var location = "https://${FQDN}" + request.uri;
+          if (parts.length) {
+            location += "?" + parts.join("&");
+          }
+          return {
+            statusCode: 301,
+            statusDescription: "Moved Permanently",
+            headers: {
+              location: { value: location },
+              "cache-control": { value: "max-age=86400" }
+            }
+          };
+        }
+
+  WwwRedirectDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: IsProduction
+    Properties:
+      DistributionConfig:
+        Comment: !Sub "Redirect www.${FQDN} to ${FQDN}"
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: "PriceClass_100"
+        Aliases:
+          - !Sub "www.${FQDN}"
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CertificateArn
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: Unused
+            DomainName: !Ref FQDN
+            CustomOriginConfig:
+              OriginProtocolPolicy: "https-only"
+        DefaultCacheBehavior:
+          TargetOriginId: Unused
+          AllowedMethods: [ GET, HEAD ]
+          # Answer http:// too, so it goes straight to https://<FQDN> in one hop
+          ViewerProtocolPolicy: "allow-all"
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt WwwRedirectFunction.FunctionMetadata.FunctionARN
+
 Outputs:
   DCWebsiteFqdn:
     Description: "API Gateway endpoint FQDN for DC Website function"
     Value: !Sub "${WebsiteApiGateway}.execute-api.${AWS::Region}.amazonaws.com"
     Export:
       Name: !Join [ ":", [ !Ref "AWS::StackName", "DCWebsiteFqdn" ] ]
+  WwwRedirectDistributionDomain:
+    Condition: IsProduction
+    Description: "CloudFront domain for the www redirect: point the www DNS record at this"
+    Value: !GetAtt WwwRedirectDistribution.DomainName
