@@ -60,7 +60,7 @@ STATIC_ROOT = root("static_files")
 STATIC_URL = "/static/"
 STATICFILES_DIRS = (root("assets"),)
 
-SECRET_KEY = "CHANGE THIS!!!"
+SECRET_KEY = os.environ.get("SECRET_KEY", "CHANGE THIS!!!")
 
 
 MIDDLEWARE = (
