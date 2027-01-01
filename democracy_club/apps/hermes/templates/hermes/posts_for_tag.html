@@ -9,7 +9,7 @@
             <li class="ds-card">
                 {% if post.hero %}
                     {% thumbnail post.hero "690" as im %}
-                        <div class="ds-card-image"><img src="{{ im.url }}"></div>
+                        <div class="ds-card-image"><img src="{{ im.url }}" alt="{{ post.hero_alt_text }}"></div>
                     {% endthumbnail %}
                 {% endif %}
                 <div class="ds-card-body">
